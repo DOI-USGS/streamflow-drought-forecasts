@@ -1,3 +1,34 @@
+#' Download one object from S3, reporting the full S3 path on failure
+#'
+#' paws errors such as a 404 from GetObject do not include the bucket or key,
+#' so catch them and re-raise with the `s3://` path that was requested.
+#'
+#' @param s3 paws S3 client
+#' @param s3_bucket_name bucket name on S3
+#' @param s3_key object key within `s3_bucket_name`
+#' @param outfile filepath for saving the file
+#' @param verbose log each requested S3 path before downloading?
+#'
+#' @returns `outfile`, invisibly
+#'
+download_s3_object <- function(s3, s3_bucket_name, s3_key, outfile,
+                               verbose = TRUE) {
+  s3_uri <- sprintf("s3://%s/%s", s3_bucket_name, s3_key)
+  if (verbose) message("Downloading ", s3_uri, " -> ", outfile)
+  tryCatch(
+    s3$download_file(
+      Bucket = s3_bucket_name,
+      Key = s3_key,
+      Filename = outfile
+    ),
+    error = function(e) {
+      stop("S3 download failed for ", s3_uri, ": ", conditionMessage(e),
+           call. = FALSE)
+    }
+  )
+  invisible(outfile)
+}
+
 #' Construct a paws S3 client
 #'
 #' Centralizes client construction so callers can build a single client and
@@ -90,11 +121,9 @@ download_s3_site_data <- function(s3_bucket_name, aws_region = 'us-west-2',
   for (attempt in seq_len(max_attempts)) {
     ok <- tryCatch(
       {
-        s3$download_file(
-          Bucket = s3_bucket_name,
-          Key = key,
-          Filename = filepath
-        )
+        # Not verbose: this runs once per site, so only failures are logged
+        # (with the full s3:// path) rather than every request.
+        download_s3_object(s3, s3_bucket_name, key, filepath, verbose = FALSE)
         # Guard against a silent empty/partial write: a valid object here is
         # never zero bytes, so treat an empty file as a failed download.
         if (!file.exists(filepath) || file.size(filepath) == 0) {
@@ -218,11 +247,7 @@ download_s3_data <- function(s3_bucket_name, aws_region, s3_filepath, outfile,
   s3 <- s3_client(aws_region, client)
   
   # download file
-  s3$download_file(
-    Bucket = s3_bucket_name,
-    Key = s3_filepath,
-    Filename = outfile
-  )
+  download_s3_object(s3, s3_bucket_name, s3_filepath, outfile)
   
   return(outfile)
 }
