@@ -8,7 +8,8 @@ source("1_fetch/src/fetch_utils.R")
 
 p1_targets <- list(
   
-  ##### LSTM<50 forecasts #####
+  ##### LSTM<50 gaged forecasts #####
+  
   # Pull latest forecast date
   tar_target(
     p1_latest_forecast_date,
@@ -23,10 +24,17 @@ p1_targets <- list(
   tar_target(
     p1_forecast_feathers,
     {
-      aws_filepath <- sprintf("conus_gaged_nn_predictions/%s/fy25_operational2_withLatency_discrete_%sw_CalibrateBelow50_EnfQuant_PostprocMed/fy25_operational2_withLatency_discrete_%sw_CalibrateBelow50_EnfQuant_PostprocMed_late_test_results.feather",
-                              p1_latest_forecast_date, 
-                              p0_forecast_weeks,
-                              p0_forecast_weeks)
+      # The gaged experiment name is set once in the operational infrastructure
+      # and passed to this task as the GAGED_EXPERIMENT environment variable.
+      experiment <- Sys.getenv("GAGED_EXPERIMENT")
+      if (!nzchar(experiment)) {
+        stop("GAGED_EXPERIMENT environment variable must be set to the gaged experiment name")
+      }
+      model_id <- sprintf("%s_discrete_%sw_Gaged", experiment, p0_forecast_weeks)
+      aws_filepath <- sprintf("conus_gaged_nn_predictions/%s/%s/%s_late_test_results.feather",
+                              p1_latest_forecast_date,
+                              model_id,
+                              model_id)
       download_s3_data(
         s3_bucket_name = p0_pipeline_bucket_name,
         aws_region = p0_aws_region,
@@ -97,7 +105,104 @@ p1_targets <- list(
     }
   ),
   
+  ####### Ungaged nowcasts and forecasts ######
+  # Pull latest ungaged forecast date
+  tar_target(
+    p1_ungaged_latest_forecast_date,
+    get_most_recent_date(
+      s3_bucket_name = p0_pipeline_bucket_name,
+      prefix = "conus_nhgf11_nn_predictions/",
+      aws_region = p0_aws_region
+    ),
+    cue = tar_cue(mode = "always")
+  ),
+  # Download ungaged forecasts
+  tar_target(
+    p1_ungaged_forecast_feathers,
+    {
+      # The ungaged experiment name is set once in the operational infrastructure
+      # and passed to this task as the UNGAGED_EXPERIMENT environment variable.
+      # e.g. s3://drought-operational-dev/conus_nhgf11_nn_predictions/2026-10-07/
+      #   fy26_PaperEstFlow_Watersheds_discrete_1w_Fold7/
+      #   fy26_PaperEstFlow_Watersheds_discrete_1w_Fold7_late_test_results.feather
+      ungaged_experiment <- Sys.getenv("UNGAGED_EXPERIMENT")
+      if (!nzchar(ungaged_experiment)) {
+        stop("UNGAGED_EXPERIMENT environment variable must be set to the ungaged experiment name")
+      }
+      forecast_subdir <- sprintf(
+        "%s_Watersheds_discrete_%sw_Fold7",
+        ungaged_experiment,
+        p0_forecast_weeks
+      )
+      aws_filepath <- sprintf(
+        "conus_nhgf11_nn_predictions/%s/%s/%s_late_test_results.feather",
+        p1_ungaged_latest_forecast_date,
+        forecast_subdir,
+        forecast_subdir
+      )
+      download_s3_data(
+        s3_bucket_name = p0_pipeline_bucket_name,
+        aws_region = p0_aws_region,
+        s3_filepath = aws_filepath, 
+        outfile = sprintf("1_fetch/out/ungaged_forecasts/%s", basename(aws_filepath))
+      )
+    },
+    pattern = map(p0_forecast_weeks),
+    format = "file"
+  ),
+  # Get unique ungaged unit ids
+  tar_target(
+    p1_ungaged_ids,
+    {
+      # Get intersection of site ids across all forecast feathers
+      # Start with first file
+      result <- arrow::read_feather(p1_ungaged_forecast_feathers[1]) |>
+        arrow::arrow_table()
+      
+      # Use reduce and semi_join to intersect the remaining files
+      for (i in 2:length(p1_ungaged_forecast_feathers)) {
+        next_file <- arrow::read_feather(p1_ungaged_forecast_feathers[i]) |>
+          arrow::arrow_table()
+        result <- result |>
+          dplyr::semi_join(next_file, by = "site_id")
+      }
+      
+      # Then collect to dataframe
+      result |>
+        distinct(site_id) |>
+        collect() |>
+        dplyr::arrange(site_id) |>
+        pull(site_id)
+    }
+  ),
+  # Download ungaged nowcasts
+  # The upstream nowcast is the kriged watershed estimates product: a wide
+  # matrix (one row per weekly date, one column per watershed) rather than the
+  # long per-site feather the forecast feathers use. The week-0 nowcast is the
+  # most recent weekly date, which matches the forecast issue date. We download
+  # that parquet and reshape it into the forecast-feather contract so the rest
+  # of the ungaged pipeline can treat it exactly like a forecast feather.
+  tar_target(
+    p1_ungaged_nowcast_feather,
+    {
+      aws_filepath <- sprintf(
+        "kriged_streamflow_estimates/operational_outputs_proto/%s/operational_kriging_estimates_for_watersheds_VariablePercentiles_1980_2020.parquet",
+        p1_ungaged_latest_forecast_date
+      )
+      download_and_reshape_kriging_nowcast(
+        s3_bucket_name = p0_pipeline_bucket_name,
+        aws_region = p0_aws_region,
+        s3_filepath = aws_filepath,
+        outfile = "1_fetch/out/ungaged_forecasts/ungaged_kriging_nowcast.feather",
+        variable = "kriged_weibull_jd_30d_wndw_7d_2000_2020"
+      )
+    },
+    format = "file"
+  ),
+  
   ##### Spatial Data #####
+  
+  ###### States ######
   tar_target(
     p1_conus_states_20m_sf,
     tigris::states(cb = TRUE, resolution = "20m", 
@@ -117,6 +222,8 @@ p1_targets <- list(
       crew = tar_resources_crew(controller = "single_core_controller")
     )
   ),
+  
+  ###### Gages ######
   # Download gages spatial data
   tar_target(
     p1_conus_gages_sf,
@@ -147,15 +254,58 @@ p1_targets <- list(
     )
   ),
   
-  ##### Gage hydro qualifiers #####
+  ###### Ungaged units ######
+  # Dissolved NHGF catchments
+  tar_target(
+    p1_ungaged_catchments_parquet,
+    {
+      aws_filepath <- "explanatory_variable_extracts/ungaged/xstrm_network/gfv11_catchments.parquet"
+      download_s3_data(
+        s3_bucket_name = p0_pipeline_bucket_name,
+        aws_region = p0_aws_region,
+        s3_filepath = aws_filepath, 
+        outfile = sprintf("1_fetch/out/ungaged_spatial/%s", basename(aws_filepath))
+      )
+    },
+    format = "file"
+  ),
+  # NHGF segments
+  tar_target(
+    p1_ungaged_segments_parquet,
+    {
+      aws_filepath <- "inputs_static/gfv11_nsegment.parquet"
+      download_s3_data(
+        s3_bucket_name = p0_pipeline_bucket_name,
+        aws_region = p0_aws_region,
+        s3_filepath = aws_filepath, 
+        outfile = sprintf("1_fetch/out/ungaged_spatial/%s", basename(aws_filepath))
+      )
+    },
+    format = "file"
+  ),
+  
+  ##### Hydro qualifiers #####
+  ###### Gages ######
   # Gages-II sites & non gages-II sites
   tar_target(
     p1_gages_binary_qualifiers_csv,
     download_s3_data(
       s3_bucket_name = p0_pipeline_bucket_name,
       aws_region = p0_aws_region,
-      s3_filepath = "mapping_flags/gages2_and_nongages2_binary_qualifiers.csv", 
+      s3_filepath = "mapping_flags/gages2_binary_qualifiers_11182026.csv", 
       outfile = "1_fetch/out/gages2_and_nongages2_binary_qualifiers.csv"
+    ),
+    format = "file"
+  ),
+  
+  ###### Ungaged units ######
+  tar_target(
+    p1_ungaged_static_inputs_csv,
+    download_s3_data(
+      s3_bucket_name = p0_pipeline_bucket_name,
+      aws_region = p0_aws_region,
+      s3_filepath = "inputs_static/static_inputs_nhgfv11_conus.csv", 
+      outfile = "1_fetch/out/static_inputs_nhgfv11_conus.csv"
     ),
     format = "file"
   ),
@@ -260,8 +410,7 @@ p1_targets <- list(
     format = "file"
   ),
   
-  ##### Light GBM forecasts #####
-  ##### Light GBM forecasts (for formatting and exporting only) #####
+  ##### Light GBM gaged forecasts (for formatting and exporting only) #####
   # Pull latest forecast date
   tar_target(
     p1_latest_lgb_forecast_date,

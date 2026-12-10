@@ -1,14 +1,16 @@
-import { defineStore } from "pinia";
-import { useRoute, useRouter } from 'vue-router';
-import { computed, ref, shallowRef, watch } from 'vue'; // Import ref for reactivity
-import * as d3 from 'd3-fetch'; // import smaller set of modules
-import { useScreenCategory } from "@/assets/scripts/composables/media-query";
-import { useWindowSizeStore } from '@/stores/WindowSizeStore';
-import { DateTime, Settings } from "luxon";
+import { defineStore } from 'pinia'
+import { useRoute, useRouter } from 'vue-router'
+import { computed, ref, shallowRef, watch } from 'vue' // Import ref for reactivity
+import * as d3 from 'd3-fetch' // import smaller set of modules
+import { useScreenCategory } from '@/assets/scripts/composables/media-query'
+import { useWindowSizeStore } from '@/stores/WindowSizeStore'
+import { DateTime } from 'luxon'
 
-export const useGlobalDataStore = defineStore("globalDataStore", () => {
+export const useGlobalDataStore = defineStore('globalDataStore', () => {
   const screenCategory = useScreenCategory()
   const windowSizeStore = useWindowSizeStore()
+  const showGaged = ref(true)
+  const includeHighlyRegulated = ref(true)
   const titleDialogShown = ref(true)
   const faqDialogShown = ref(false)
   const normalDialogShown = ref(false)
@@ -17,8 +19,8 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
   const snowDialogShown = ref(false)
   const iceDialogShown = ref(false)
   const legendShown = ref(screenCategory.value != 'phone')
+  const layersMenuShown = ref(screenCategory.value != 'phone')
   const pickerActive = ref(false)
-  const fullSummaryShownOnMobile = ref(false)
   const route = useRoute()
   const router = useRouter()
   const dateInfoData = ref(null)
@@ -28,6 +30,8 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
   const stateLayoutData = ref(null)
   let conditionsDatasets = shallowRef([])
   const initialConditionsLoadingComplete = ref(false)
+  let ungagedConditionsDatasets = shallowRef([])
+  const initialUngagedConditionsLoadingComplete = ref(false)
   let geojsonDatasets = shallowRef([])
   const initialGeojsonLoadingComplete = ref(false)
   let stateGeojsonDatasets = shallowRef([])
@@ -37,52 +41,93 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
   const hoveredSite = ref(null)
   const defaultExtent = 'CONUS'
   const extents = [
-    "Alabama", "Arizona", "Arkansas", "California", "Colorado", 
-    "Connecticut", "Delaware", "Florida", "Georgia", "Idaho", 
-    "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", 
-    "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", 
-    "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", 
-    "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", 
-    "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island", 
-    "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", 
-    "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", 
-    "Wyoming"
+    'Alabama',
+    'Arizona',
+    'Arkansas',
+    'California',
+    'Colorado',
+    'Connecticut',
+    'Delaware',
+    'Florida',
+    'Georgia',
+    'Idaho',
+    'Illinois',
+    'Indiana',
+    'Iowa',
+    'Kansas',
+    'Kentucky',
+    'Louisiana',
+    'Maine',
+    'Maryland',
+    'Massachusetts',
+    'Michigan',
+    'Minnesota',
+    'Mississippi',
+    'Missouri',
+    'Montana',
+    'Nebraska',
+    'Nevada',
+    'New Hampshire',
+    'New Jersey',
+    'New Mexico',
+    'New York',
+    'North Carolina',
+    'North Dakota',
+    'Ohio',
+    'Oklahoma',
+    'Oregon',
+    'Pennsylvania',
+    'Rhode Island',
+    'South Carolina',
+    'South Dakota',
+    'Tennessee',
+    'Texas',
+    'Utah',
+    'Vermont',
+    'Virginia',
+    'Washington',
+    'West Virginia',
+    'Wisconsin',
+    'Wyoming'
   ]
   const issueDate = computed(() => dateInfoData.value[0].issue_date)
   const currentStreamflowDate = computed(() => dateInfoData.value[0].dt)
-  const dataDatesFormatted = computed(() => dateInfoData.value.map(d => d.dt_formatted) ?? [])
-  const dataWeeks = computed(() => dateInfoData.value.map(d => d.f_w) ?? [])
-  const selectedDate = computed(() => dateInfoData.value.find(d => d.f_w == selectedWeek.value).dt ?? null)
-  const selectedDateFormatted = computed(() => dateInfoData.value.find(d => d.f_w == selectedWeek.value).dt_formatted ?? null)
+  const dataDatesFormatted = computed(() => dateInfoData.value.map((d) => d.dt_formatted) ?? [])
+  const dataWeeks = computed(() => dateInfoData.value.map((d) => d.f_w) ?? [])
+  const selectedDate = computed(
+    () => dateInfoData.value.find((d) => d.f_w == selectedWeek.value).dt ?? null
+  )
+  const selectedDateFormatted = computed(
+    () => dateInfoData.value.find((d) => d.f_w == selectedWeek.value).dt_formatted ?? null
+  )
   const timeDomainStart = computed(() => timeDomainData.value[0].start)
   const timeDomainEnd = computed(() => timeDomainData.value[0].end)
   // set timestamp to use when computing dates
   // Using 10:00 UTC, which is midnight HST ensures that dates land on correct date when converted to U.S. time
   // Otherwise dates are read in as midnight UTC time, which is the preceding date in U.S. time
-  const timeStamp = "T10:00:00.000-00:00"
+  const timeStamp = 'T10:00:00.000-00:00'
   // Return a JavaScript date for midnight local time on the passed date
-  // 
+  //
   // Passing a date to fromISO() with an 10:00 UTC timestamp ensures we return a datetime with the correct local date
   // Then we set the zone to local, then move the timestamp to midnight with .startOf("day")
   // then back to a JavaScript date with .toJSDate()
   // This leaves us with the correct local datetime with a timestamp of midnight
   function getDateAtMidnight(dateString) {
-    return DateTime
-      .fromISO(dateString + timeStamp, { zone: 'utc' })
+    return DateTime.fromISO(dateString + timeStamp, { zone: 'utc' })
       .setZone('local')
       .startOf('day')
       .toJSDate()
   }
   // Define data type
   const dataType = computed(() => {
-    return selectedWeek.value > 0 ? 'Forecast' : 'Observed';
+    return selectedWeek.value > 0 ? 'Forecast' : 'Current'
   })
   const statusPreface = computed(() => {
-    const statusPreface = dataType.value == 'Forecast' ? 'Forecast to' : 'Currently';
+    const statusPreface = dataType.value == 'Forecast' ? 'Forecast to' : 'Currently'
     return statusPreface
   })
   const statusPhrase = computed(() => {
-    const statusPhrase = dataType.value == 'Forecast' ? 'be in' : 'in';
+    const statusPhrase = dataType.value == 'Forecast' ? 'be in' : 'in'
     return statusPhrase
   })
   const stateSelected = computed(() => extents.includes(route.query.extent))
@@ -93,109 +138,157 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     set(selectedExtent) {
       // pass the query
       if (selectedExtent) {
-        router.replace({ query: { extent: selectedExtent}})
+        router.replace({ query: { extent: selectedExtent } })
       } else {
-        router.replace({ query: null})
+        router.replace({ query: null })
       }
+    }
+  })
+  // Get list of regulated sites, based on selectedExtent
+  const highlyRegulatedSiteList = computed(() => {
+    if (selectedExtent.value) {
+      return siteInfoData.value
+        ?.filter((d) => d.state == selectedExtent.value && d.site_regulated)
+        .map((d) => d.StaID)
+    } else {
+      return siteInfoData.value?.filter((d) => d.site_regulated).map((d) => d.StaID)
     }
   })
   // Define siteInfo, based on selectedExtent
   const siteInfo = computed(() => {
     if (selectedExtent.value) {
-      return siteInfoData.value?.filter(d => d.state == selectedExtent.value)
+      if (includeHighlyRegulated.value) {
+        return siteInfoData.value?.filter((d) => d.state == selectedExtent.value)
+      } else {
+        return siteInfoData.value?.filter(
+          (d) => d.state == selectedExtent.value && !d.site_regulated
+        )
+      }
     } else {
-      return siteInfoData.value;
+      if (includeHighlyRegulated.value) {
+        return siteInfoData.value
+      } else {
+        return siteInfoData.value?.filter((d) => !d.site_regulated)
+      }
     }
   })
   // Define siteList, based on siteInfo (which is computed based on selectedExtent)
   const siteList = computed(() => {
-    return siteInfo.value?.map(d => d.StaID)
+    return siteInfo.value?.map((d) => d.StaID)
   })
   // Define selectedSiteInfo, based on selectedSite
   const selectedSiteInfo = computed(() => {
-    return siteInfo.value.find(d => d.StaID == selectedSite.value) || null;
+    return siteInfo.value.find((d) => d.StaID == selectedSite.value) || null
   })
   // Define hoveredSiteInfo, based on hoveredSite
   const hoveredSiteInfo = computed(() => {
-    return siteInfo.value.find(d => d.StaID == hoveredSite.value);
+    return siteInfo.value.find((d) => d.StaID == hoveredSite.value)
   })
   // Get drought record for selectedSite
   const selectedSiteRecord = computed(() => {
-    return droughtRecordsData.value.find(d => d.StaID == selectedSite.value);
+    return droughtRecordsData.value.find((d) => d.StaID == selectedSite.value)
   })
   async function fetchAndAddConditionsDatasets(week) {
-    let response;
+    let response
     if (dataWeeks.value.includes(week)) {
-      response = await d3.csv(`${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/conditions/conditions_w${week}.csv`, d => {
-        d.pd = +d.pd;
-        return d;
-      })
+      response = await d3.csv(
+        `${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/conditions/conditions_w${week}.csv`,
+        (d) => {
+          d.pd = +d.pd
+          return d
+        }
+      )
     } else {
       response = []
     }
     const dataset = {
-        datasetIssueDate: issueDate.value,
-        datasetWeek: week,
-        values: response
+      datasetIssueDate: issueDate.value,
+      datasetWeek: week,
+      values: response
     }
     conditionsDatasets.value = [...conditionsDatasets.value, dataset]
   }
-  async function fetchAndAddGeojsonDatasets(week) {
-    let response;
+  async function fetchAndAddUngagedConditionsDatasets(week) {
+    let response
     if (dataWeeks.value.includes(week)) {
-      response = await d3.json(`${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/conditions_geojsons/CONUS_data_w${week}.geojson`);
+      response = await d3.csv(
+        `${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/ungaged_conditions/ungaged_conditions_w${week}.csv`,
+        (d) => {
+          d.pd = +d.pd
+          d.u_id = +d.u_id
+          return d
+        }
+      )
+    } else {
+      response = []
+    }
+    const dataset = {
+      datasetIssueDate: issueDate.value,
+      datasetWeek: week,
+      values: response
+    }
+    ungagedConditionsDatasets.value = [...ungagedConditionsDatasets.value, dataset]
+  }
+  async function fetchAndAddGeojsonDatasets(week) {
+    let response
+    if (dataWeeks.value.includes(week)) {
+      response = await d3.json(
+        `${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/conditions_geojsons/CONUS_data_w${week}.geojson`
+      )
     } else {
       response = {
-        type: "FeatureCollection",
+        type: 'FeatureCollection',
         features: []
       }
     }
     const dataset = {
-        datasetIssueDate: issueDate.value,
-        datasetWeek: week,
-        values: response
+      datasetIssueDate: issueDate.value,
+      datasetWeek: week,
+      values: response
     }
     geojsonDatasets.value = [...geojsonDatasets.value, dataset]
   }
   async function fetchAndAddStateGeojsonDatasets(state) {
-    let response;
+    let response
     if (extents.includes(state)) {
-      const state_key = state.replaceAll(' ', '_');
-      response = await d3.json(`${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/state_geojsons/${state_key}.geojson`);
+      const state_key = state.replaceAll(' ', '_')
+      response = await d3.json(
+        `${import.meta.env.VITE_APP_S3_PROD_URL}${import.meta.env.VITE_APP_TITLE}/state_geojsons/${state_key}.geojson`
+      )
     } else {
       response = {
-        type: "FeatureCollection",
+        type: 'FeatureCollection',
         features: []
       }
     }
     const dataset = {
-        datasetState: state,
-        values: response
+      datasetState: state,
+      values: response
     }
     stateGeojsonDatasets.value = [...stateGeojsonDatasets.value, dataset]
   }
   function getConditionsDataset(week) {
     const weekData = conditionsDatasets.value.find((dataset) => {
-      return (
-        dataset.datasetIssueDate === issueDate.value && dataset.datasetWeek === week
-      );
+      return dataset.datasetIssueDate === issueDate.value && dataset.datasetWeek === week
+    })
+    return weekData
+  }
+  function getUngagedConditionsDataset(week) {
+    const weekData = ungagedConditionsDatasets.value.find((dataset) => {
+      return dataset.datasetIssueDate === issueDate.value && dataset.datasetWeek === week
     })
     return weekData
   }
   function getGeojsonDataset(week) {
     const weekData = geojsonDatasets.value.find((dataset) => {
-      return (
-        dataset.datasetIssueDate === issueDate.value && dataset.datasetWeek === week 
-      );
+      return dataset.datasetIssueDate === issueDate.value && dataset.datasetWeek === week
     })
     return weekData
   }
   function getStateGeojsonDataset(state) {
     if (extents.includes(state)) {
       const stateData = stateGeojsonDatasets.value.find((dataset) => {
-        return (
-          dataset.datasetState === state
-        );
+        return dataset.datasetState === state
       })
       return stateData
     }
@@ -203,29 +296,50 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
   watch(selectedWeek, (newValue) => {
     const storedConditionsDataset = getConditionsDataset(newValue)
     if (storedConditionsDataset === undefined) {
-      initialConditionsLoadingComplete.value = false;
-      const fetchConditionsDataPromise = fetchAndAddConditionsDatasets(newValue);
+      initialConditionsLoadingComplete.value = false
+      const fetchConditionsDataPromise = fetchAndAddConditionsDatasets(newValue)
       Promise.all([fetchConditionsDataPromise]).then(() => {
-        initialConditionsLoadingComplete.value = true;
-      });
+        initialConditionsLoadingComplete.value = true
+      })
+    }
+    const storedUngagedConditionsDataset = getUngagedConditionsDataset(newValue)
+    if (storedUngagedConditionsDataset === undefined) {
+      // console.log(`fetching ungaged conditions dataset for ${selectedWeek.value}`)
+      initialUngagedConditionsLoadingComplete.value = false
+      const fetchUngagedConditionsDataPromise = fetchAndAddUngagedConditionsDatasets(newValue)
+      Promise.all([fetchUngagedConditionsDataPromise]).then(() => {
+        // Make sure that the selected week hasn't changed while unagaged conditions data were being fetched
+        // And only set initialUngagedConditionsLoadingComplete.value to true if data for the latest requested week (selectedWeek.value) are loaded
+        if (newValue === selectedWeek.value) {
+          // console.log('no change to selected week while ungaged conditions data were being fetched')
+          // console.log(
+          //   `have ungaged conditions data for week ${newValue} now so setting initialUngagedConditionsLoadingComplete.value to true`
+          // )
+          initialUngagedConditionsLoadingComplete.value = true
+        } else {
+          // console.log(
+          //   `Ungaged conditions data for week ${newValue} are ready but selected week changed to ${selectedWeek.value} while data for week ${newValue} were being fetched, so holding off on setting initialUngagedConditionsLoadingComplete.value to true`
+          // )
+        }
+      })
     }
     const storedGeojsonDataset = getGeojsonDataset(newValue)
     if (storedGeojsonDataset === undefined) {
-      initialGeojsonLoadingComplete.value = false;
-      const fetchGeojsonDataPromise = fetchAndAddGeojsonDatasets(newValue);
+      initialGeojsonLoadingComplete.value = false
+      const fetchGeojsonDataPromise = fetchAndAddGeojsonDatasets(newValue)
       Promise.all([fetchGeojsonDataPromise]).then(() => {
         // Make sure that the selected week hasn't changed while data was being fetched
         // And only set initialGeojsonLoadingComplete.value to true if data for the latest requested week (selectedWeek.value) are loaded
         if (newValue === selectedWeek.value) {
           // console.log('no change to selected week while data were being fetched')
           // console.log(`have data for week ${newValue} now so setting initialGeojsonLoadingComplete.value to true`)
-          initialGeojsonLoadingComplete.value = true;
+          initialGeojsonLoadingComplete.value = true
         } else {
           // console.log(`Data for week ${newValue} are ready but selected week changed to ${selectedWeek.value} while data for week ${newValue} were being fetched, so holding off on setting initialGeojsonLoadingComplete.value to true`)
         }
-      });
+      })
     }
-  });
+  })
   const conditionsData = computed(() => {
     if (initialConditionsLoadingComplete.value) {
       const conditionsDataset = getConditionsDataset(selectedWeek.value)
@@ -236,82 +350,91 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
   })
   // Define allConditions, based on siteList (which is computed based on selectedExtent)
   const allConditions = computed(() => {
-    return conditionsData.value?.filter(d => siteList.value.includes(d.StaID));
+    return conditionsData.value?.filter((d) => siteList.value.includes(d.StaID))
   })
   const sitesExtreme = computed(() => {
-    return allConditions.value?.filter(d => d.pd < 5);
+    return allConditions.value?.filter((d) => d.pd < 5)
   })
   const sitesSevere = computed(() => {
-    return allConditions.value?.filter(d => d.pd < 10 && d.pd >= 5);
+    return allConditions.value?.filter((d) => d.pd < 10 && d.pd >= 5)
   })
   const sitesModerate = computed(() => {
-    return allConditions.value?.filter(d => d.pd < 20 && d.pd >= 10);
+    return allConditions.value?.filter((d) => d.pd < 20 && d.pd >= 10)
   })
   const sitesDrought = computed(() => {
-    return allConditions.value?.filter(d => d.pd < 20);
+    return allConditions.value?.filter((d) => d.pd < 20)
   })
   const sitesNA = computed(() => {
-    return allConditions.value?.filter(d => d.pd === 999);
+    return allConditions.value?.filter((d) => d.pd === 999)
+  })
+  const highlyRegulatedSitesNA = computed(() => {
+    return conditionsData.value?.filter(
+      (d) => d.pd === 999 && highlyRegulatedSiteList.value.includes(d.StaID)
+    )
   })
   // Define selectedSiteConditions, based on selectedSite
   const selectedSiteConditions = computed(() => {
-    return allConditions.value?.find(d => d.StaID == selectedSite.value);
+    return allConditions.value?.find((d) => d.StaID == selectedSite.value)
   })
   const inDrought = computed(() => {
-    return (selectedSiteConditions.value && selectedSiteConditions.value.pd < 20);
+    return selectedSiteConditions.value && selectedSiteConditions.value.pd < 20
   })
   const notInDrought = computed(() => {
-    return (selectedSiteConditions.value && selectedSiteConditions.value.pd > 20 && selectedSiteConditions.value.pd < 999);
+    return (
+      selectedSiteConditions.value &&
+      selectedSiteConditions.value.pd > 20 &&
+      selectedSiteConditions.value.pd < 999
+    )
   })
   const droughtStatusNA = computed(() => {
-    return selectedSiteConditions.value?.pd === 999 || false;
+    return selectedSiteConditions.value?.pd === 999 || false
   })
   const selectedSiteStatus = computed(() => {
-    const conditions = selectedSiteConditions.value;
+    const conditions = selectedSiteConditions.value
     if (!conditions || conditions.pd == null) return null
     const siteValue = conditions.pd
-    let siteStatus;
-    switch(true) {
+    let siteStatus
+    switch (true) {
       case siteValue < 5:
-        siteStatus = "extreme";
-        break;
+        siteStatus = 'extreme'
+        break
       case siteValue < 10:
-        siteStatus = "severe";
-        break;
+        siteStatus = 'severe'
+        break
       case siteValue < 20:
-        siteStatus = "moderate";
-        break;
+        siteStatus = 'moderate'
+        break
       default:
-        siteStatus = "none";
+        siteStatus = 'none'
     }
-    return(siteStatus)
+    return siteStatus
   })
   // Define hoveredSiteConditions, based on hoveredSite
   const hoveredSiteConditions = computed(() => {
-    return allConditions.value?.find(d => d.StaID == hoveredSite.value) || null;
+    return allConditions.value?.find((d) => d.StaID == hoveredSite.value) || null
   })
   const hoveredSiteStatus = computed(() => {
-    const conditions = hoveredSiteConditions.value;
+    const conditions = hoveredSiteConditions.value
     if (!conditions || conditions.pd == null) return null
-    const siteValue = conditions.pd;
-    let siteStatus;
-    switch(true) {
+    const siteValue = conditions.pd
+    let siteStatus
+    switch (true) {
       case siteValue < 5:
-        siteStatus = "extreme";
-        break;
+        siteStatus = 'extreme'
+        break
       case siteValue < 10:
-        siteStatus = "severe";
-        break;
+        siteStatus = 'severe'
+        break
       case siteValue < 20:
-        siteStatus = "moderate";
-        break;
+        siteStatus = 'moderate'
+        break
       case siteValue == 999:
-        siteStatus = "NA";
-        break;
+        siteStatus = 'NA'
+        break
       default:
-        siteStatus = "none";
+        siteStatus = 'none'
     }
-    return(siteStatus)
+    return siteStatus
   })
   const geojsonData = computed(() => {
     if (initialGeojsonLoadingComplete.value) {
@@ -320,30 +443,32 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     } else {
       return undefined
     }
-  })  
+  })
   // Dynamically filter data based on selectedExtent
   const filteredPointData = computed(() => {
-    if (selectedExtent.value) {
-      const filteredPointData = {}
-      filteredPointData.type = "FeatureCollection";
-      filteredPointData.features = geojsonData.value?.features.filter(d => siteList.value.includes(d.properties.StaID))
-      return filteredPointData;
-    } else {
-      return geojsonData.value;
-    }
+    const filteredPointData = {}
+    filteredPointData.type = 'FeatureCollection'
+    filteredPointData.features = geojsonData.value?.features.filter((d) =>
+      siteList.value.includes(d.properties.StaID)
+    )
+    return filteredPointData
   })
-  watch(selectedExtent, (newValue) => {
-    if (newValue) {
-      const storedStateGeojsonDataset = getStateGeojsonDataset(newValue)
-      if (storedStateGeojsonDataset === undefined) {
-        initialStateGeojsonLoadingComplete.value = false;
-        const fetchStateGeojsonDataPromise = fetchAndAddStateGeojsonDatasets(newValue);
-        Promise.all([fetchStateGeojsonDataPromise]).then(() => {
-          initialStateGeojsonLoadingComplete.value = true;
-        });
+  watch(
+    selectedExtent,
+    (newValue) => {
+      if (newValue) {
+        const storedStateGeojsonDataset = getStateGeojsonDataset(newValue)
+        if (storedStateGeojsonDataset === undefined) {
+          initialStateGeojsonLoadingComplete.value = false
+          const fetchStateGeojsonDataPromise = fetchAndAddStateGeojsonDatasets(newValue)
+          Promise.all([fetchStateGeojsonDataPromise]).then(() => {
+            initialStateGeojsonLoadingComplete.value = true
+          })
+        }
       }
-    }
-  }, { immediate : true });
+    },
+    { immediate: true }
+  )
   const stateGeojsonData = computed(() => {
     if (initialStateGeojsonLoadingComplete.value) {
       const stateGeojsonDataset = getStateGeojsonDataset(selectedExtent.value)
@@ -351,36 +476,124 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     } else {
       return undefined
     }
-  }) 
+  })
 
   function positionTooltips(id) {
     // get all tooltips in specified container
     const container = document.querySelector(`#${id}`)
-    let refTooltips = container.querySelectorAll(".tooltip-group");
-    refTooltips.forEach(tooltip => positionTooltip(tooltip)); 
+    let refTooltips = container.querySelectorAll('.tooltip-group')
+    refTooltips.forEach((tooltip) => positionTooltip(tooltip))
   }
 
   function positionTooltip(tooltip_group) {
     // Get .tooltiptext sibling
-    const tooltip = tooltip_group.querySelector(".tooltiptext");
-    
+    const tooltip = tooltip_group.querySelector('.tooltiptext')
+
     // Get calculated tooltip coordinates and size
-    let tooltip_rect = tooltip.getBoundingClientRect();
+    let tooltip_rect = tooltip.getBoundingClientRect()
 
     // Corrections if out of window to left
     if (tooltip_rect.x < 0) {
       // reset left position and drop transformation
       tooltip.classList.add('tooltip-left')
-    }    
+    }
     // Corrections if out of window to right
-    tooltip_rect = tooltip.getBoundingClientRect();
-    if ((tooltip_rect.x + tooltip_rect.width) > windowSizeStore.windowWidth*0.95) {
+    tooltip_rect = tooltip.getBoundingClientRect()
+    if (tooltip_rect.x + tooltip_rect.width > windowSizeStore.windowWidth * 0.95) {
       // reset tooltip width, with some buffer room
-      document.getElementById(tooltip.id).style.width = (windowSizeStore.windowWidth - tooltip_rect.x)*0.8 + "px";
+      document.getElementById(tooltip.id).style.width =
+        (windowSizeStore.windowWidth - tooltip_rect.x) * 0.8 + 'px'
     }
   }
 
-  return { 
+  // Ungaged data
+  const showUngaged = ref(false)
+  const ungagedStateInfoData = ref(null)
+  const ungagedHydrologicInfoData = ref(null)
+  const ungagedPercentAreaData = ref(null)
+  const polygonMinZoom = 2
+  const polygonOutlineMinZoom = 6.5
+
+  // Define ungagedInfo, based on selectedExtent
+  const ungagedInfo = computed(() => {
+    if (selectedExtent.value) {
+      return ungagedStateInfoData.value?.find((d) => d.state == selectedExtent.value)
+    } else {
+      return ungagedStateInfoData.value?.find((d) => d.state == defaultExtent)
+    }
+  })
+  // Define list of highly regulated ungaged units
+  const ungagedHighlyRegulated = computed(() => {
+    return ungagedHydrologicInfoData.value[0].u_ids
+  })
+  // Define ungagedList, based on ungagedInfo (which is computed based on selectedExtent)
+  const ungagedList = computed(() => {
+    const extentIds = ungagedInfo.value.u_ids
+    if (includeHighlyRegulated.value) {
+      return extentIds
+    } else {
+      return extentIds.filter((d) => !ungagedHighlyRegulated.value.includes(d))
+    }
+  })
+
+  // Define ungagedPercentArea, based on selectedExtent and selectedWeek
+  const ungagedPercentArea = computed(() => {
+    if (selectedExtent.value) {
+      return ungagedPercentAreaData.value?.find(
+        (d) => d.state == selectedExtent.value && d.f_w == selectedWeek.value
+      )
+    } else {
+      return ungagedPercentAreaData.value?.find(
+        (d) => d.state == defaultExtent && d.f_w == selectedWeek.value
+      )
+    }
+  })
+  const ungagedPerAreaDrought = computed(() => {
+    if (includeHighlyRegulated.value) {
+      return ungagedPercentArea.value.allPerAreaDrought
+    } else {
+      return ungagedPercentArea.value.notHighlyRegPerAreaDrought
+    }
+  })
+  const ungagedPerAreaModerate = computed(() => {
+    if (includeHighlyRegulated.value) {
+      return ungagedPercentArea.value.allPerAreaModerate
+    } else {
+      return ungagedPercentArea.value.notHighlyRegPerAreaModerate
+    }
+  })
+  const ungagedPerAreaSevere = computed(() => {
+    if (includeHighlyRegulated.value) {
+      return ungagedPercentArea.value.allPerAreaSevere
+    } else {
+      return ungagedPercentArea.value.notHighlyRegPerAreaSevere
+    }
+  })
+  const ungagedPerAreaExtreme = computed(() => {
+    if (includeHighlyRegulated.value) {
+      return ungagedPercentArea.value.allPerAreaExtreme
+    } else {
+      return ungagedPercentArea.value.notHighlyRegPerAreaExtreme
+    }
+  })
+
+  // Define ungaged conditions data
+  const ungagedConditionsData = computed(() => {
+    if (initialUngagedConditionsLoadingComplete.value) {
+      const ungagedConditionsDataset = getUngagedConditionsDataset(selectedWeek.value)
+      return ungagedConditionsDataset?.values
+    } else {
+      return undefined
+    }
+  })
+  // Define allUngagedConditions, based on ungagedList (which is computed based on selectedExtent)
+  const allUngagedConditions = computed(() => {
+    return ungagedConditionsData.value?.filter((d) => ungagedList.value.includes(d.u_id))
+  })
+
+  return {
+    showGaged,
+    includeHighlyRegulated,
     titleDialogShown,
     faqDialogShown,
     normalDialogShown,
@@ -389,8 +602,8 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     snowDialogShown,
     iceDialogShown,
     legendShown,
+    layersMenuShown,
     pickerActive,
-    fullSummaryShownOnMobile,
     dateInfoData,
     timeDomainData,
     timeDomainStart,
@@ -402,6 +615,7 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     stateLayoutData,
     conditionsData,
     initialConditionsLoadingComplete,
+    initialUngagedConditionsLoadingComplete,
     initialGeojsonLoadingComplete,
     initialStateGeojsonLoadingComplete,
     stateGeojsonData,
@@ -421,6 +635,7 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     statusPreface,
     statusPhrase,
     selectedExtent,
+    highlyRegulatedSiteList,
     siteInfo,
     siteList,
     allConditions,
@@ -429,6 +644,7 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     sitesModerate,
     sitesDrought,
     sitesNA,
+    highlyRegulatedSitesNA,
     selectedSiteInfo,
     selectedSiteRecord,
     selectedSiteConditions,
@@ -440,6 +656,20 @@ export const useGlobalDataStore = defineStore("globalDataStore", () => {
     hoveredSiteConditions,
     hoveredSiteStatus,
     filteredPointData,
-    positionTooltips
+    positionTooltips,
+    showUngaged,
+    polygonMinZoom,
+    polygonOutlineMinZoom,
+    ungagedStateInfoData,
+    ungagedHydrologicInfoData,
+    ungagedPercentAreaData,
+    ungagedPercentArea,
+    ungagedPerAreaDrought,
+    ungagedPerAreaModerate,
+    ungagedPerAreaSevere,
+    ungagedPerAreaExtreme,
+    ungagedList,
+    allUngagedConditions,
+    ungagedConditionsData
   }
 })

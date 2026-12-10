@@ -10,11 +10,7 @@ RUN update-ca-certificates
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Install Node.js 24.x (LTS) from NodeSource instead of Ubuntu's apt `npm`
-# (which ships Node 18). mapshaper >=0.7.61 requires node >=20.11, so Node 18
-# emits EBADENGINE warnings; Node 20 satisfies the floor but is now EOL, so we
-# target the current Node 24 LTS (also matches the website's Node version). The
-# `nodistro` repo codename is release-agnostic. We add the signing key and repo
-# manually rather than piping the NodeSource setup script through a shell.
+# (which ships Node 18—too old for other packages).  
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates \
       curl \
@@ -26,24 +22,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
        > /etc/apt/sources.list.d/nodesource.list \
     && rm -rf /var/lib/apt/lists/*
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      nodejs \
-      r-cran-arrow \
+# Install the R packages (plus nodejs/vim), in two steps to the apt-get cache doesn't get clogged up
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends nodejs vim r-cran-arrow r-cran-sf r-cran-tigris; \
+    apt-get clean; rm -rf /var/cache/apt/archives/*.deb /var/lib/apt/lists/*; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
       r-cran-crew \
       r-cran-data.table \
       r-cran-dataretrieval \
       r-cran-geofacet \
       r-cran-lubridate \
       r-cran-paws \
-      r-cran-sf \
       r-cran-tarchetypes \
       r-cran-targets \
       r-cran-tidyverse \
-      r-cran-tigris \
       r-cran-xfun \
-      r-cran-zoo \
-      vim \
-    && rm -rf /var/lib/apt/lists/*
+      r-cran-zoo; \
+    apt-get clean; rm -rf /var/cache/apt/archives/*.deb /var/lib/apt/lists/*
 
 # Pin mapshaper for reproducible builds. 0.7.61 is the current release and is
 # the version validated against this pipeline's geojson output.
